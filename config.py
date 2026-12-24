@@ -13,10 +13,14 @@ from dotenv import load_dotenv
 class AppConfig:
     gemini_api_key: str = field(default="", repr=False)
     gemini_model: str = "gemini-3.8-flash"
+    gemini_fallback_model: str = ""
     tavily_api_key: str = field(default="", repr=False)
     tavily_search_depth: str = "advanced"
     mcp_host: str = "localhost"
     mcp_port: int = 8000
+    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+    max_deep_rounds: int = 2
+    research_timeout_seconds: int = 120
 
 
 _active_config: ContextVar[AppConfig | None] = ContextVar(
@@ -48,13 +52,31 @@ def load_config(secrets: Mapping[str, object] | None = None) -> AppConfig:
     if not 1 <= mcp_port <= 65535:
         raise ValueError("MCP_PORT must be between 1 and 65535.")
 
+    try:
+        max_deep_rounds = int(value("MAX_DEEP_ROUNDS", "2"))
+    except ValueError:
+        max_deep_rounds = 2
+    max_deep_rounds = min(max(max_deep_rounds, 0), 2)
+
+    try:
+        research_timeout_seconds = int(value("RESEARCH_TIMEOUT_SECONDS", "120"))
+    except ValueError:
+        research_timeout_seconds = 120
+    research_timeout_seconds = min(max(research_timeout_seconds, 30), 300)
+
     return AppConfig(
         gemini_api_key=value("GEMINI_API_KEY"),
         gemini_model=value("GEMINI_MODEL", "gemini-3.8-flash"),
+        gemini_fallback_model=value("GEMINI_FALLBACK_MODEL", ""),
         tavily_api_key=value("TAVILY_API_KEY"),
         tavily_search_depth=value("TAVILY_SEARCH_DEPTH", "advanced"),
         mcp_host=value("MCP_HOST", "localhost"),
         mcp_port=mcp_port,
+        cors_origins=value(
+            "CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"
+        ),
+        max_deep_rounds=max_deep_rounds,
+        research_timeout_seconds=research_timeout_seconds,
     )
 
 

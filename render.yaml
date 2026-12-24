@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: researchmate-ai
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-3.8-flash
+      - key: TAVILY_API_KEY
+        sync: false
+      - key: TAVILY_SEARCH_DEPTH
+        value: advanced
+      - key: CORS_ORIGINS
+        value: "*"
+      - key: MAX_DEEP_ROUNDS
+        value: "2"
+      - key: RESEARCH_TIMEOUT_SECONDS
+        value: "120"

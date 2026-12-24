@@ -424,11 +424,22 @@ async def _generate_with_gemini(
             api_key=api_key,
             http_options=types.HttpOptions(timeout=60_000),
         )
+        fallback_model = ""
+        try:
+            configured_fallback = get_config().gemini_fallback_model.strip()
+            if configured_fallback:
+                configured_fallback = configured_fallback.removeprefix("models/")
+                if configured_fallback != model:
+                    fallback_model = configured_fallback
+        except Exception:
+            fallback_model = ""
+
         async with client.aio as async_client:
+            active_model = model
             for attempt in range(2):
                 try:
                     response = await async_client.models.generate_content(
-                        model=model,
+                        model=active_model,
                         contents=messages[-1]["content"],
                         config=(
                             types.GenerateContentConfig(
@@ -445,6 +456,14 @@ async def _generate_with_gemini(
                 except api_error as exc:
                     if attempt == 0 and exc.code in {500, 502, 503}:
                         await asyncio.sleep(1)
+                        continue
+                    if (
+                        attempt == 0
+                        and fallback_model
+                        and exc.code == 404
+                        and active_model != fallback_model
+                    ):
+                        active_model = fallback_model
                         continue
                     raise
                 candidates = getattr(response, "candidates", None)
