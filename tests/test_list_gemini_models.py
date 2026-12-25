@@ -2,7 +2,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-import list_gemini_models
+from scripts import list_gemini_models
 
 
 class GeminiModelListTests(unittest.TestCase):

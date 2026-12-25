@@ -2,7 +2,7 @@
 
 An AI-powered research assistant that searches the web, analyzes information, and generates clear research reports with source citations.
 
-[Live Demo](https://researchmate-ai-i9s5.onrender.com) | [GitHub Repository](https://github.com/Sanjuu887/ResearchMate_AI)
+[Live Demo](https://researchmate-ai-i9s5.onrender.com)
 
 ## About the Project
 
