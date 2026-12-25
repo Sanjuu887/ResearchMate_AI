@@ -1,365 +1,177 @@
-import React from 'react';
-import { motion } from 'framer-motion';
-import {
-  Compass,
-  Search,
-  Globe,
-  Layers,
-  ShieldCheck,
-  RefreshCw,
-  FileText,
-  Terminal,
-  FileDown,
-  ArrowDown,
-  ArrowRight,
-} from 'lucide-react';
-import type { ResearchMode } from '../types';
+import { Link } from 'react-router-dom';
+import { ArrowDown, ArrowRight, Zap, Compass, Layers } from 'lucide-react';
 
-interface LifecycleItem {
-  letter: string;
-  title: string;
-  status: 'Preserved Core' | 'Enhanced / New';
-  tech: string;
-  icon: React.ComponentType<{ className?: string }>;
-  summary: string;
-  modes: ResearchMode[];
-}
-
-const LIFECYCLE: LifecycleItem[] = [
+const STEPS = [
   {
-    letter: 'A',
-    title: 'Query Understanding',
-    status: 'Preserved Core',
-    tech: 'researchmate.py · Gemini API',
-    icon: Compass,
-    summary:
-      'Validates input length, handles simple greetings locally without calling an LLM, and determines whether current web evidence is required.',
-    modes: ['quick', 'standard', 'deep'],
+    number: '1',
+    title: 'Understand & Plan',
+    text: 'In Quick mode, your question goes straight to search. In Standard and Deep modes, Gemini breaks it into focused sub-questions and targeted search queries.',
   },
   {
-    letter: 'B',
-    title: 'Adaptive Research Planning',
-    status: 'Enhanced / New',
-    tech: 'backend/research/engine.py · Gemini JSON Mode',
-    icon: Compass,
-    summary:
-      'Quick mode generates a single focused query. Standard and Deep modes extract a structured objective, research dimensions, non-redundant sub-questions, and targeted web search queries.',
-    modes: ['quick', 'standard', 'deep'],
+    number: '2',
+    title: 'Search the Web',
+    text: 'Tavily searches for relevant, current sources. Duplicate URLs and near-duplicate snippets are filtered out automatically.',
   },
   {
-    letter: 'C',
-    title: 'Web Search',
-    status: 'Preserved Core',
-    tech: 'server.py (search_web) · Tavily Search API · TTLCache',
-    icon: Search,
-    summary:
-      'Executes focused Tavily searches with Bearer authentication, transient error retries, and a bounded in-memory TTL cache to avoid duplicate API spend.',
-    modes: ['quick', 'standard', 'deep'],
+    number: '3',
+    title: 'Read Pages (Standard & Deep)',
+    text: 'HTTPX fetches the top selected web pages and extracts readable text, falling back to labeled search snippets if a page cannot be opened.',
   },
   {
-    letter: 'D',
-    title: 'Content Extraction',
-    status: 'Preserved Core',
-    tech: 'server.py (fetch_and_chunk) · HTTPX · BeautifulSoup4',
-    icon: Globe,
-    summary:
-      'Asynchronously fetches selected HTTP(S) pages (size-limited to 1.5 MB), strips navigation/scripts/boilerplate, and falls back to labeled search-result snippets when pages cannot be read.',
-    modes: ['standard', 'deep'],
+    number: '4',
+    title: 'Check Gaps & Iterate (Deep Only)',
+    text: 'The research engine checks which sub-questions still lack support and runs up to two extra targeted search rounds when needed.',
   },
   {
-    letter: 'E',
-    title: 'Text Processing',
-    status: 'Preserved Core',
-    tech: 'server.py (cluster_findings) · Pure-Python TF-IDF & K-Means',
-    icon: Layers,
-    summary:
-      'Splits extracted webpages into overlapping word chunks. In Deep Research, pure-Python TF-IDF vectorization and K-Means clustering group chunks by shared vocabulary.',
-    modes: ['deep'],
-  },
-  {
-    letter: 'F',
-    title: 'Evidence Evaluation',
-    status: 'Enhanced / New',
-    tech: 'backend/research/intelligence.py',
-    icon: ShieldCheck,
-    summary:
-      'Normalizes URLs, counts removed duplicate URLs and near-duplicate snippets, checks lexical coverage per sub-question, tracks page vs snippet provenance, and surfaces heuristic discrepancy cues (numeric/polarity differences) for reader verification.',
-    modes: ['standard', 'deep'],
-  },
-  {
-    letter: 'G',
-    title: 'Iterative Research',
-    status: 'Enhanced / New',
-    tech: 'backend/research/engine.py',
-    icon: RefreshCw,
-    summary:
-      'Deep Research evaluates uncovered or weakly supported sub-questions after Round 1 and triggers targeted follow-up searches for up to 2 additional rounds within strict search-count and time budgets.',
-    modes: ['deep'],
-  },
-  {
-    letter: 'H',
-    title: 'Research Synthesis',
-    status: 'Enhanced / New',
-    tech: 'researchmate.py · backend/research/engine.py · Gemini API',
-    icon: FileText,
-    summary:
-      'Synthesizes mode-specific Markdown reports grounded strictly in collected evidence with inline [S#] citation markers. Splits output into structured sections for the UI without losing any source text.',
-    modes: ['quick', 'standard', 'deep'],
-  },
-  {
-    letter: 'I',
-    title: 'MCP Integration',
-    status: 'Preserved Core',
-    tech: 'server.py · FastMCP (Streamable HTTP)',
-    icon: Terminal,
-    summary:
-      'Exposes all six core research tools (plan_research, search_web, fetch_and_chunk, cluster_findings, generate_answer, generate_report) independently to compatible MCP clients. The web API invokes these same functions in-process.',
-    modes: ['quick', 'standard', 'deep'],
-  },
-  {
-    letter: 'J',
-    title: 'Report Export',
-    status: 'Enhanced / New',
-    tech: 'report_exports.py (ReportLab) · backend/exports/service.py',
-    icon: FileDown,
-    summary:
-      'Exports completed reports to branded paginated PDFs (with Page X of Y numbering, tables, and clickable references), clean Markdown files, and full structured JSON payloads.',
-    modes: ['quick', 'standard', 'deep'],
+    number: '5',
+    title: 'Write a Cited Answer',
+    text: 'Gemini writes a clean response sized to your question using only the collected evidence, linking claims back to exact retrieved sources.',
   },
 ];
 
-const TECH_MATRIX = [
-  { layer: 'Frontend UI', tech: 'React 18, TypeScript, Vite, Tailwind CSS, Framer Motion', status: 'New' },
-  { layer: 'Web API Layer', tech: 'FastAPI, Pydantic, Server-Sent Events (SSE), Uvicorn', status: 'New' },
-  { layer: 'Research Engine', tech: 'Adaptive Planner, Gap Detector, Iterative Loop, Evidence Intelligence', status: 'Enhanced' },
-  { layer: 'LLM & Search', tech: 'Google Gemini (google-genai SDK), Tavily Search API', status: 'Preserved' },
-  { layer: 'Extraction & NLP', tech: 'HTTPX Async, BeautifulSoup4, Pure-Python TF-IDF / K-Means', status: 'Preserved' },
-  { layer: 'Tool Protocol', tech: 'FastMCP server (6 tools over Streamable HTTP)', status: 'Preserved' },
-  { layer: 'Report Exports', tech: 'ReportLab branded PDF, structured Markdown & JSON', status: 'Enhanced' },
-  { layer: 'Legacy UI', tech: 'Streamlit app.py preserved for backwards compatibility', status: 'Preserved' },
+const MODES = [
+  {
+    name: 'Quick Answer',
+    icon: Zap,
+    summary: '1 web search + 1 concise Gemini answer. No page crawling or planning overhead.',
+    bestFor: 'Fast factual lookups and simple questions.',
+  },
+  {
+    name: 'Standard Research',
+    icon: Compass,
+    summary: 'Focused sub-questions, up to 5 sources with page reading, and clear structured findings.',
+    bestFor: 'Everyday comparisons and balanced explanations.',
+  },
+  {
+    name: 'Deep Research',
+    icon: Layers,
+    summary: 'Adaptive planning, up to 8 sources, evidence coverage checks, topic grouping, and up to 2 follow-up rounds.',
+    bestFor: 'Complex questions that benefit from thorough evidence.',
+  },
+];
+
+const TOOLS = [
+  {
+    name: 'Research Engine',
+    role: 'Coordinates planning, searching, reading, gap checks, time limits, and final report assembly for all three modes.',
+  },
+  {
+    name: 'Gemini',
+    role: 'Plans sub-questions for Standard and Deep modes, writes follow-up queries when gaps appear, and synthesizes the cited answer with retry and optional model fallback.',
+  },
+  {
+    name: 'Tavily',
+    role: 'Finds relevant web pages and search snippets. Recent identical searches are cached briefly to stay fast and avoid repeat calls.',
+  },
+  {
+    name: 'HTTPX',
+    role: 'Downloads selected web pages asynchronously (up to 1.5 MB each) so the app reads actual page text instead of relying only on snippets.',
+  },
+  {
+    name: 'FastMCP',
+    role: 'Exposes the six core research tools over MCP so compatible external clients can call them directly alongside the web app.',
+  },
 ];
 
 export function HowItWorksPage() {
-  const [selectedMode, setSelectedMode] = React.useState<ResearchMode>('deep');
-
   return (
-    <div className="mx-auto max-w-7xl px-4 py-12 sm:px-6 sm:py-16 lg:px-8 space-y-14">
-      {/* Header */}
-      <div className="max-w-3xl">
+    <div className="mx-auto max-w-4xl px-4 py-12 sm:px-6 sm:py-16 lg:px-8 space-y-12">
+      {/* Intro */}
+      <header className="space-y-3">
         <span className="font-mono text-xs uppercase tracking-wider text-tealaccent-400">
-          System Architecture
+          How It Works
         </span>
-        <h1 className="mt-2 font-display text-3xl font-bold tracking-tight text-slate-50 sm:text-4xl">
-          How ResearchMate AI actually works
+        <h1 className="font-display text-3xl font-bold tracking-tight text-slate-50 sm:text-4xl">
+          Simple, evidence-first research
         </h1>
-        <p className="mt-3 text-base leading-relaxed text-slate-300">
-          No black-box magic or fabricated claims. This page maps directly to the live codebase — showing what happens from query submission to cited report export, and separating preserved core modules from newly built engineering layers.
+        <p className="max-w-2xl text-base leading-relaxed text-slate-300">
+          ResearchMate AI answers questions by finding real sources first, reading what is
+          accessible, and writing only what the evidence supports. Every mode stays bounded
+          so requests finish reliably.
         </p>
-      </div>
+      </header>
 
-      {/* Accurate Architecture Diagram */}
-      <section className="rm-surface-elevated p-5 sm:p-8">
-        <div className="mb-6 flex flex-wrap items-center justify-between gap-2">
-          <h2 className="font-display text-xl font-semibold text-slate-100">
-            Architecture Diagram
-          </h2>
-          <span className="font-mono text-[11px] text-slate-400">
-            Single deployable FastAPI + React service · Independent FastMCP server
-          </span>
-        </div>
-
-        <div className="grid gap-4 lg:grid-cols-11 items-center">
-          {/* Layer 1: Client */}
-          <div className="lg:col-span-2 rounded-lg border border-tealaccent-500/40 bg-obsidian-950/90 p-4 text-center">
-            <div className="font-mono text-[10px] uppercase tracking-wider text-tealaccent-400">Frontend</div>
-            <div className="mt-1 font-display text-sm font-semibold text-slate-100">React + Vite</div>
-            <div className="mt-1 text-[11px] text-slate-400">TypeScript · Tailwind · Framer Motion</div>
-          </div>
-
-          <div className="flex justify-center lg:col-span-1 text-tealaccent-400">
-            <ArrowRight className="hidden h-5 w-5 lg:block" />
-            <ArrowDown className="h-5 w-5 lg:hidden" />
-          </div>
-
-          {/* Layer 2: FastAPI */}
-          <div className="lg:col-span-2 rounded-lg border border-sky-500/40 bg-obsidian-950/90 p-4 text-center">
-            <div className="font-mono text-[10px] uppercase tracking-wider text-sky-300">API Layer</div>
-            <div className="mt-1 font-display text-sm font-semibold text-slate-100">FastAPI</div>
-            <div className="mt-1 text-[11px] text-slate-400">REST · SSE Stream · In-Memory Store</div>
-          </div>
-
-          <div className="flex justify-center lg:col-span-1 text-tealaccent-400">
-            <ArrowRight className="hidden h-5 w-5 lg:block" />
-            <ArrowDown className="h-5 w-5 lg:hidden" />
-          </div>
-
-          {/* Layer 3: Engine */}
-          <div className="lg:col-span-2 rounded-lg border border-brass-400/45 bg-obsidian-950/90 p-4 text-center">
-            <div className="font-mono text-[10px] uppercase tracking-wider text-brass-300">Orchestration</div>
-            <div className="mt-1 font-display text-sm font-semibold text-slate-100">Research Engine</div>
-            <div className="mt-1 text-[11px] text-slate-400">Planner · Gap Loop · Intelligence</div>
-          </div>
-
-          <div className="flex justify-center lg:col-span-1 text-tealaccent-400">
-            <ArrowRight className="hidden h-5 w-5 lg:block" />
-            <ArrowDown className="h-5 w-5 lg:hidden" />
-          </div>
-
-          {/* Layer 4: Core Tools & Providers */}
-          <div className="lg:col-span-2 space-y-2">
-            <div className="rounded-md border border-slate-700/60 bg-obsidian-900 p-2.5 text-center text-xs text-slate-200">
-              <strong className="block font-display">Gemini API</strong>
-              <span className="text-[10px] text-slate-400">Plan & Synthesize</span>
-            </div>
-            <div className="rounded-md border border-slate-700/60 bg-obsidian-900 p-2.5 text-center text-xs text-slate-200">
-              <strong className="block font-display">Tavily + HTTPX</strong>
-              <span className="text-[10px] text-slate-400">Search & Extract</span>
-            </div>
-            <div className="rounded-md border border-slate-700/60 bg-obsidian-900 p-2.5 text-center text-xs text-slate-200">
-              <strong className="block font-display">TF-IDF / K-Means</strong>
-              <span className="text-[10px] text-slate-400">Lexical Topics</span>
-            </div>
-          </div>
-        </div>
-
-        {/* Secondary row: Exports + MCP */}
-        <div className="mt-5 grid gap-4 sm:grid-cols-2 border-t border-slate-800/80 pt-5">
-          <div className="rounded-md border border-slate-700/45 bg-obsidian-950/60 p-4">
-            <div className="font-mono text-[10px] uppercase tracking-wider text-tealaccent-400">Export Service</div>
-            <p className="mt-1 text-xs text-slate-300 leading-relaxed">
-              <code className="font-mono text-tealaccent-300">backend/exports/service.py</code> and{' '}
-              <code className="font-mono text-tealaccent-300">report_exports.py</code> convert any completed report into PDF (ReportLab), Markdown, or JSON.
-            </p>
-          </div>
-          <div className="rounded-md border border-slate-700/45 bg-obsidian-950/60 p-4">
-            <div className="font-mono text-[10px] uppercase tracking-wider text-brass-300">Standalone FastMCP Server</div>
-            <p className="mt-1 text-xs text-slate-300 leading-relaxed">
-              <code className="font-mono text-brass-200">server.py</code> exposes the 6 preserved MCP tools over Streamable HTTP for external MCP clients without changing the web API.
-            </p>
-          </div>
-        </div>
+      {/* Clean Step-by-Step Flow */}
+      <section aria-labelledby="workflow-heading" className="rm-surface-elevated p-6 sm:p-8">
+        <h2 id="workflow-heading" className="font-display text-xl font-semibold text-slate-100">
+          Research Flow
+        </h2>
+        <ol className="mt-6 space-y-2">
+          {STEPS.map((step, idx) => (
+            <li key={step.number}>
+              <div className="flex items-start gap-4 rounded-md border border-slate-700/45 bg-obsidian-950/60 p-4">
+                <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-tealaccent-500/40 bg-tealaccent-500/12 font-mono text-xs font-semibold text-tealaccent-300">
+                  {step.number}
+                </span>
+                <div>
+                  <h3 className="font-display text-base font-semibold text-slate-100">
+                    {step.title}
+                  </h3>
+                  <p className="mt-1 text-sm leading-relaxed text-slate-300">{step.text}</p>
+                </div>
+              </div>
+              {idx < STEPS.length - 1 && (
+                <div className="flex justify-center py-1 text-slate-600" aria-hidden="true">
+                  <ArrowDown className="h-4 w-4" />
+                </div>
+              )}
+            </li>
+          ))}
+        </ol>
       </section>
 
-      {/* Interactive Mode Flow Filter */}
-      <section>
-        <div className="flex flex-wrap items-end justify-between gap-4 mb-6">
-          <div>
-            <h2 className="font-display text-2xl font-bold text-slate-100">
-              Research Execution Lifecycle (A–J)
-            </h2>
-            <p className="mt-1 text-sm text-slate-400">
-              Select a mode below to highlight which stages execute during that pipeline.
-            </p>
-          </div>
-          <div className="inline-flex rounded-md border border-slate-700/60 bg-obsidian-900 p-1">
-            {(['quick', 'standard', 'deep'] as ResearchMode[]).map((m) => (
-              <button
-                key={m}
-                type="button"
-                onClick={() => setSelectedMode(m)}
-                className={`rounded px-3 py-1.5 text-xs font-medium capitalize transition-colors ${
-                  selectedMode === m
-                    ? 'bg-tealaccent-500 text-obsidian-950 font-semibold'
-                    : 'text-slate-300 hover:text-slate-100'
-                }`}
-              >
-                {m}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="grid gap-4 md:grid-cols-2">
-          {LIFECYCLE.map((item, idx) => {
-            const active = item.modes.includes(selectedMode);
-            const Icon = item.icon;
+      {/* Three Modes Compared Simply */}
+      <section aria-labelledby="modes-heading" className="space-y-4">
+        <h2 id="modes-heading" className="font-display text-xl font-semibold text-slate-100">
+          How the three modes differ
+        </h2>
+        <div className="grid gap-4 sm:grid-cols-3">
+          {MODES.map((mode) => {
+            const Icon = mode.icon;
             return (
-              <motion.div
-                key={item.letter}
-                initial={{ opacity: 0, y: 10 }}
-                whileInView={{ opacity: 1, y: 0 }}
-                viewport={{ once: true, amount: 0.2 }}
-                transition={{ duration: 0.25, delay: (idx % 4) * 0.04 }}
-                className={`rounded-lg border p-5 transition-all ${
-                  active
-                    ? 'border-slate-700/60 bg-obsidian-900/90'
-                    : 'border-slate-800/60 bg-obsidian-950/40 opacity-45'
-                }`}
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-center gap-2.5">
-                    <span className="flex h-7 w-7 items-center justify-center rounded border border-tealaccent-500/35 bg-tealaccent-500/12 font-mono text-xs font-semibold text-tealaccent-300">
-                      {item.letter}
-                    </span>
-                    <Icon className="h-4 w-4 text-slate-400" />
-                    <h3 className="font-display text-base font-semibold text-slate-100">
-                      {item.title}
-                    </h3>
-                  </div>
-                  <span
-                    className={`rm-badge text-[10px] shrink-0 ${
-                      item.status === 'Preserved Core'
-                        ? 'border-slate-600/60 bg-obsidian-950 text-slate-300'
-                        : 'border-brass-400/35 bg-brass-400/10 text-brass-300'
-                    }`}
-                  >
-                    {item.status}
-                  </span>
-                </div>
-                <p className="mt-3 text-sm leading-relaxed text-slate-300">
-                  {item.summary}
+              <div key={mode.name} className="rm-surface p-5">
+                <Icon className="h-4 w-4 text-tealaccent-400" />
+                <h3 className="mt-3 font-display text-base font-semibold text-slate-100">
+                  {mode.name}
+                </h3>
+                <p className="mt-2 text-sm leading-relaxed text-slate-300">{mode.summary}</p>
+                <p className="mt-3 border-t border-slate-800 pt-2.5 text-xs text-slate-400">
+                  {mode.bestFor}
                 </p>
-                <div className="mt-3 font-mono text-[11px] text-tealaccent-400/90">
-                  {item.tech}
-                </div>
-              </motion.div>
+              </div>
             );
           })}
         </div>
       </section>
 
-      {/* Technology Responsibility Matrix */}
-      <section className="rm-surface overflow-hidden">
-        <div className="border-b border-slate-700/40 px-5 py-4 sm:px-6">
-          <h2 className="font-display text-lg font-semibold text-slate-100">
-            Technology Stack &amp; Implementation Status
+      {/* Core Components */}
+      <section aria-labelledby="components-heading" className="rm-surface overflow-hidden">
+        <div className="border-b border-slate-700/40 px-6 py-4">
+          <h2 id="components-heading" className="font-display text-lg font-semibold text-slate-100">
+            What each component does
           </h2>
         </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead className="bg-obsidian-950/70 text-xs uppercase tracking-wider text-slate-400 font-mono">
-              <tr>
-                <th className="px-5 py-3">Layer</th>
-                <th className="px-5 py-3">Technologies</th>
-                <th className="px-5 py-3">Status</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-800/80">
-              {TECH_MATRIX.map((row) => (
-                <tr key={row.layer} className="hover:bg-obsidian-800/35">
-                  <td className="px-5 py-3 font-medium text-slate-100 whitespace-nowrap">
-                    {row.layer}
-                  </td>
-                  <td className="px-5 py-3 text-slate-300">{row.tech}</td>
-                  <td className="px-5 py-3 whitespace-nowrap">
-                    <span
-                      className={`rm-badge ${
-                        row.status === 'New'
-                          ? 'border-tealaccent-500/35 bg-tealaccent-500/10 text-tealaccent-300'
-                          : row.status === 'Enhanced'
-                            ? 'border-brass-400/35 bg-brass-400/10 text-brass-300'
-                            : 'border-slate-600/60 bg-obsidian-950 text-slate-300'
-                      }`}
-                    >
-                      {row.status}
-                    </span>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <dl className="divide-y divide-slate-800/80">
+          {TOOLS.map((tool) => (
+            <div key={tool.name} className="grid gap-1.5 px-6 py-4 sm:grid-cols-12 sm:gap-4">
+              <dt className="font-display text-sm font-semibold text-tealaccent-300 sm:col-span-3">
+                {tool.name}
+              </dt>
+              <dd className="text-sm leading-relaxed text-slate-300 sm:col-span-9">{tool.role}</dd>
+            </div>
+          ))}
+        </dl>
       </section>
+
+      <div className="flex items-center justify-between border-t border-slate-800/80 pt-6">
+        <p className="text-xs text-slate-400">
+          Reports export cleanly to PDF, Markdown, or JSON from any completed run.
+        </p>
+        <Link to="/research" className="rm-btn-primary text-xs shrink-0">
+          Start Research
+          <ArrowRight className="h-3.5 w-3.5" />
+        </Link>
+      </div>
     </div>
   );
 }

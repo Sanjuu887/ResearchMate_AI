@@ -67,7 +67,7 @@
 .rm-prose {
   color: #d6e0eb;
   font-size: 0.96rem;
-  line-height: 1.72;
+  line-height: 1.74;
 }
 
 .rm-prose > *:first-child {
@@ -82,29 +82,31 @@
   color: #f1f5f9;
   font-weight: 600;
   letter-spacing: -0.015em;
-  margin-top: 1.5rem;
-  margin-bottom: 0.65rem;
+  margin-top: 1.6rem;
+  margin-bottom: 0.7rem;
 }
 
 .rm-prose h2 {
-  font-size: 1.2rem;
+  font-size: 1.18rem;
   border-bottom: 1px solid rgba(148, 163, 184, 0.14);
-  padding-bottom: 0.4rem;
+  padding-bottom: 0.45rem;
 }
 
 .rm-prose h3 {
-  font-size: 1.03rem;
+  font-size: 1.02rem;
   color: #5eead4;
 }
 
 .rm-prose p {
-  margin-bottom: 0.9rem;
+  margin-bottom: 1rem;
+  max-width: 72ch;
 }
 
 .rm-prose ul,
 .rm-prose ol {
-  margin-bottom: 1rem;
+  margin-bottom: 1.05rem;
   padding-left: 1.35rem;
+  max-width: 72ch;
 }
 
 .rm-prose ul {
@@ -116,7 +118,7 @@
 }
 
 .rm-prose li {
-  margin-bottom: 0.4rem;
+  margin-bottom: 0.5rem;
 }
 
 .rm-prose li::marker {

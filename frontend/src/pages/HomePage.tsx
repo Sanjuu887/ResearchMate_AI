@@ -23,9 +23,9 @@ const MODES = [
     description:
       'Designed for direct, focused questions. Skips heavy page crawling when unnecessary and returns a concise, cited answer.',
     details: [
-      'Up to 1 targeted Tavily query',
-      'Snippet-level evidence synthesis',
-      'No unnecessary multi-round overhead',
+      '1 direct Tavily search (no planning call)',
+      '1 concise cited Gemini response',
+      'No page crawling or extra rounds',
     ],
   },
   {

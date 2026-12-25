@@ -54,7 +54,7 @@ ResearchMate AI turns open-ended questions into structured, source-grounded rese
 
 | Mode | Purpose | Planning & Search | Extraction & Analysis | Iterative Rounds |
 | --- | --- | --- | --- | --- |
-| **Quick Answer** | Fast, focused answers | Up to 1 Tavily query (if needed) | Search snippets directly; concise cited synthesis | None |
+| **Quick Answer** | Fast, focused answers | 1 direct Tavily search (no planning LLM call) | Search snippets directly; concise cited answer (1 LLM call) | None |
 | **Standard Research** | Balanced investigations | Objective + sub-questions (up to 2 queries) | Async HTTPX page extraction (up to 5 sources) + coverage check | None |
 | **Deep Research** | Comprehensive evidence-driven reports | Adaptive planner (objective, dimensions, up to 3 initial queries) | Async page extraction (up to 8 sources), TF-IDF/K-Means topic grouping, gap detection, conflict cues | Up to **+2** gap-driven rounds |
 

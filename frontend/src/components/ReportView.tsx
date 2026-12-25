@@ -134,13 +134,15 @@ export function ReportView({ report, onNewResearch }: ReportViewProps) {
   const citedCount = report.sources.filter((s) => s.cited).length;
   const pageCount = report.sources.filter((s) => s.retrieved_as === 'page').length;
 
+  const showToc = report.mode !== 'quick' && tocItems.length > 2;
+
   return (
     <motion.article
       initial={{ opacity: 0, y: 18, rotateX: 1.5 }}
       animate={{ opacity: 1, y: 0, rotateX: 0 }}
       transition={{ duration: 0.42, ease: [0.22, 1, 0.36, 1] }}
       style={{ transformPerspective: 1200 }}
-      className="space-y-6"
+      className={report.mode === 'quick' ? 'mx-auto max-w-4xl space-y-5' : 'space-y-6'}
     >
       {/* Report Header Card */}
       <header className="rm-surface-elevated overflow-hidden">
@@ -256,8 +258,9 @@ export function ReportView({ report, onNewResearch }: ReportViewProps) {
         </div>
       </header>
 
-      {/* Main layout: sticky TOC + report body */}
-      <div className="grid gap-6 lg:grid-cols-12">
+      {/* Main layout: optional sticky TOC + report body */}
+      <div className={showToc ? 'grid gap-6 lg:grid-cols-12' : 'space-y-5'}>
+        {showToc && (
         <aside className="lg:col-span-3">
           <nav
             aria-label="Report table of contents"
@@ -315,9 +318,10 @@ export function ReportView({ report, onNewResearch }: ReportViewProps) {
             )}
           </nav>
         </aside>
+        )}
 
         {/* Report sections */}
-        <div className="min-w-0 space-y-5 lg:col-span-9">
+        <div className={showToc ? 'min-w-0 space-y-5 lg:col-span-9' : 'min-w-0 space-y-5'}>
           {/* Section 1: Executive Summary / Direct Answer */}
           <section id="sec-summary" className="rm-surface scroll-mt-24 p-5 sm:p-7">
             <div className="mb-3 flex items-center gap-2 text-tealaccent-400">
@@ -346,16 +350,16 @@ export function ReportView({ report, onNewResearch }: ReportViewProps) {
                   Key Findings
                 </h2>
               </div>
-              <ul className="space-y-2.5">
+              <ul className="divide-y divide-slate-800/80">
                 {report.sections.key_findings.map((finding, idx) => (
                   <li
                     key={idx}
-                    className="flex items-start gap-3 rounded-md border border-slate-700/35 bg-obsidian-950/55 px-4 py-3"
+                    className="flex items-start gap-3.5 py-3 first:pt-0 last:pb-0"
                   >
                     <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded border border-tealaccent-500/35 bg-tealaccent-500/12 font-mono text-[10px] font-semibold text-tealaccent-300">
                       {idx + 1}
                     </span>
-                    <div className="min-w-0 flex-1 text-sm">
+                    <div className="min-w-0 flex-1 text-sm leading-relaxed">
                       <MarkdownBlock
                         content={finding}
                         sources={report.sources}

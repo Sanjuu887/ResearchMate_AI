@@ -107,7 +107,7 @@ class ResearchEngineModesTests(unittest.IsolatedAsyncioTestCase):
     async def test_quick_answer_skips_page_fetching_and_cites_snippet(self):
         with patch(
             "backend.research.engine.researchmate.plan_question",
-            new=AsyncMock(return_value={"needs_research": True, "queries": ["lfp battery cost"]}),
+            new=AsyncMock(side_effect=AssertionError("Quick Answer must skip planning LLM call")),
         ), patch(
             "backend.research.engine.server.search_web",
             new=AsyncMock(
