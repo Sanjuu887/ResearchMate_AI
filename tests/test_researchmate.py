@@ -170,7 +170,7 @@ class ResearchPlanningTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(call["config"].response_mime_type, "application/json")
         self.assertEqual(call["config"].max_output_tokens, 123)
         self.assertEqual(
-            genai.Client.call_args.kwargs["http_options"].timeout, 60_000
+            genai.Client.call_args.kwargs["http_options"].timeout, 25_000
         )
 
     async def test_gemini_quota_error_is_actionable_and_does_not_expose_api_body(self):
@@ -180,7 +180,7 @@ class ResearchPlanningTests(unittest.IsolatedAsyncioTestCase):
         )
         with patch.dict(os.environ, {"GEMINI_API_KEY": "test-only-key"}), patch.object(
             researchmate, "_load_gemini_sdk", return_value=sdk
-        ):
+        ), patch.object(researchmate.asyncio, "sleep", new=AsyncMock()):
             with self.assertRaisesRegex(
                 researchmate.ResearchError, "quota or rate limit"
             ) as error:
@@ -333,24 +333,26 @@ class ResearchPlanningTests(unittest.IsolatedAsyncioTestCase):
                     [{"role": "system", "content": "System."},
                      {"role": "user", "content": "Question."}]
                 )
-        self.assertEqual(async_client.models.generate_content.await_count, 2)
+        self.assertEqual(async_client.models.generate_content.await_count, 3)
 
-    async def test_gemini_gateway_timeout_is_not_retried(self):
+    async def test_gemini_gateway_timeout_is_retried_bounded_and_reports_timeout(self):
         sdk, _, async_client = _mock_gemini_sdk()
         async_client.models.generate_content.side_effect = GeminiAPIError(
             504, "DEADLINE_EXCEEDED", "deadline expired"
         )
         with patch.dict(
             os.environ, {"GEMINI_API_KEY": "test-only-key"}
-        ), patch.object(researchmate, "_load_gemini_sdk", return_value=sdk):
+        ), patch.object(
+            researchmate, "_load_gemini_sdk", return_value=sdk
+        ), patch.object(researchmate.asyncio, "sleep", new=AsyncMock()):
             with self.assertRaisesRegex(
-                researchmate.ResearchError, "timed out.*not retried"
+                researchmate.ResearchError, "timed out.*DEADLINE_EXCEEDED"
             ):
                 await researchmate._generate_with_gemini(
                     [{"role": "system", "content": "System."},
                      {"role": "user", "content": "Question."}]
                 )
-        self.assertEqual(async_client.models.generate_content.await_count, 1)
+        self.assertEqual(async_client.models.generate_content.await_count, 3)
 
     async def test_gemini_network_failure_and_empty_response_are_not_answers(self):
         sdk, _, async_client = _mock_gemini_sdk()
@@ -379,7 +381,7 @@ class ResearchPlanningTests(unittest.IsolatedAsyncioTestCase):
         async_client.models.generate_content.side_effect = httpx.ReadTimeout("slow")
         with patch.dict(os.environ, {"GEMINI_API_KEY": "test-only-key"}), patch.object(
             researchmate, "_load_gemini_sdk", return_value=sdk
-        ):
+        ), patch.object(researchmate.asyncio, "sleep", new=AsyncMock()):
             with self.assertRaisesRegex(researchmate.ResearchError, "timed out"):
                 await researchmate._generate_with_gemini(
                     [{"role": "system", "content": "System."},

@@ -148,7 +148,9 @@ async def run_research_stream(request: ResearchRequest) -> StreamingResponse:
                         pass
                 payload = json.dumps(event, ensure_ascii=False)
                 yield f"data: {payload}\n\n"
-        except (ValueError, ResearchError, RuntimeError) as exc:
+                if event.get("type") == "error":
+                    return
+        except (ValueError, ResearchError, RuntimeError, TimeoutError) as exc:
             err_payload = json.dumps(
                 {
                     "type": "error",

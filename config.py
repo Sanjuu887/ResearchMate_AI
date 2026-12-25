@@ -14,6 +14,8 @@ class AppConfig:
     gemini_api_key: str = field(default="", repr=False)
     gemini_model: str = "gemini-3.8-flash"
     gemini_fallback_model: str = ""
+    gemini_request_timeout_seconds: int = 25
+    gemini_max_retries: int = 2
     tavily_api_key: str = field(default="", repr=False)
     tavily_search_depth: str = "advanced"
     mcp_host: str = "localhost"
@@ -53,6 +55,20 @@ def load_config(secrets: Mapping[str, object] | None = None) -> AppConfig:
         raise ValueError("MCP_PORT must be between 1 and 65535.")
 
     try:
+        gemini_request_timeout_seconds = int(
+            value("GEMINI_REQUEST_TIMEOUT_SECONDS", "25")
+        )
+    except ValueError:
+        gemini_request_timeout_seconds = 25
+    gemini_request_timeout_seconds = min(max(gemini_request_timeout_seconds, 5), 60)
+
+    try:
+        gemini_max_retries = int(value("GEMINI_MAX_RETRIES", "2"))
+    except ValueError:
+        gemini_max_retries = 2
+    gemini_max_retries = min(max(gemini_max_retries, 0), 2)
+
+    try:
         max_deep_rounds = int(value("MAX_DEEP_ROUNDS", "2"))
     except ValueError:
         max_deep_rounds = 2
@@ -68,6 +84,8 @@ def load_config(secrets: Mapping[str, object] | None = None) -> AppConfig:
         gemini_api_key=value("GEMINI_API_KEY"),
         gemini_model=value("GEMINI_MODEL", "gemini-3.8-flash"),
         gemini_fallback_model=value("GEMINI_FALLBACK_MODEL", ""),
+        gemini_request_timeout_seconds=gemini_request_timeout_seconds,
+        gemini_max_retries=gemini_max_retries,
         tavily_api_key=value("TAVILY_API_KEY"),
         tavily_search_depth=value("TAVILY_SEARCH_DEPTH", "advanced"),
         mcp_host=value("MCP_HOST", "localhost"),

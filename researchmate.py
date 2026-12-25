@@ -3,19 +3,194 @@
 import json
 import importlib
 import asyncio
+import logging
+import random
 import re
 import string
+import time
+from collections.abc import Generator
+from contextlib import contextmanager
+from contextvars import ContextVar, Token
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import httpx
 
 from config import get_config
 
+logger = logging.getLogger(__name__)
+
 MAX_QUESTION_LENGTH = 1200
 MAX_SOURCE_COUNT = 8
 MAX_SOURCE_CONTENT = 5000
 MAX_CONTEXT_LENGTH = 28000
 DEPTH_QUERY_LIMITS = {"quick": 1, "standard": 2, "deep": 3}
+
+DEFAULT_GEMINI_TIMEOUT_SECONDS = 25
+MAX_GEMINI_RETRIES_PER_MODEL = 2
+BACKOFF_BASE_SECONDS = 0.6
+BACKOFF_MAX_SECONDS = 8.0
+RETRY_AFTER_CAP_SECONDS = 10.0
+
+_TRANSIENT_HTTP_CODES = {429, 500, 502, 503, 504}
+_NON_RETRYABLE_AUTH_CODES = {401, 403}
+
+_active_deadline: ContextVar[float | None] = ContextVar(
+    "researchmate_deadline", default=None
+)
+
+
+@contextmanager
+def use_deadline(deadline: float | None) -> Generator[None, None, None]:
+    """Propagate a monotonic overall execution deadline to Gemini requests."""
+    token: Token[float | None] = _active_deadline.set(deadline)
+    try:
+        yield
+    finally:
+        _active_deadline.reset(token)
+
+
+def _normalize_model_id(raw: str, env_name: str = "GEMINI_MODEL") -> str:
+    model = raw.strip()
+    prefix = f"{env_name}="
+    while model.startswith(prefix):
+        model = model.split("=", 1)[1].strip()
+    if model.startswith("models/"):
+        model = model.removeprefix("models/")
+    return model
+
+
+def _remaining_seconds(deadline: float | None) -> float | None:
+    if deadline is None:
+        return None
+    return deadline - time.monotonic()
+
+
+def _parse_retry_after(exc: Exception) -> float | None:
+    """Extract numeric Retry-After seconds from an API exception if present."""
+    headers = getattr(exc, "headers", None)
+    if headers is None:
+        response = getattr(exc, "response", None)
+        headers = getattr(response, "headers", None)
+    if not headers:
+        return None
+    raw = None
+    if hasattr(headers, "get"):
+        raw = headers.get("retry-after") or headers.get("Retry-After")
+    if raw is None:
+        return None
+    try:
+        seconds = float(str(raw).strip())
+    except ValueError:
+        return None
+    if seconds < 0:
+        return None
+    return min(seconds, RETRY_AFTER_CAP_SECONDS)
+
+
+def _compute_backoff(retry_index: int, retry_after: float | None = None) -> float:
+    if retry_after is not None:
+        return min(retry_after, RETRY_AFTER_CAP_SECONDS)
+    base = min(BACKOFF_BASE_SECONDS * (2 ** retry_index), BACKOFF_MAX_SECONDS)
+    return min(base + random.uniform(0.0, 0.35), BACKOFF_MAX_SECONDS)
+
+
+def _classify_gemini_api_error(exc: Exception) -> tuple[str, bool, bool]:
+    """Return (kind, retryable, allow_fallback) for a google.genai APIError.
+
+    Kinds: auth, bad_request, rate_limit, model_not_found, timeout, unavailable, other.
+    """
+    status = getattr(exc, "code", None)
+    status_text = str(getattr(exc, "status", "") or "").upper()
+    message_text = str(getattr(exc, "message", "") or "").lower()
+    combined = f"{status_text.lower()} {message_text}"
+
+    if status in _NON_RETRYABLE_AUTH_CODES or "unauthenticated" in combined or "permission_denied" in combined:
+        return ("auth", False, False)
+    if status == 400 or "invalid_argument" in combined:
+        return ("bad_request", False, False)
+    if status == 404 or (
+        "model" in combined
+        and any(term in combined for term in ("not found", "not supported"))
+    ):
+        return ("model_not_found", False, True)
+    if status == 429 or "resource_exhausted" in combined or "quota" in combined:
+        return ("rate_limit", True, True)
+    if status == 504 or "deadline_exceeded" in combined or "deadline expired" in combined:
+        return ("timeout", True, True)
+    if status in {500, 502, 503} or "unavailable" in combined or "overloaded" in combined or "high demand" in combined:
+        return ("unavailable", True, True)
+    return ("other", False, False)
+
+
+def _redact_secret(text: str, secret: str) -> str:
+    clean = " ".join(str(text or "").split())
+    if secret:
+        clean = clean.replace(secret, "[redacted]")
+    return clean[:400]
+
+
+def _format_gemini_error(
+    kind: str,
+    model: str,
+    exc: Exception | None,
+    api_key: str,
+    *,
+    fallback_attempted: bool = False,
+    attempts_made: int = 1,
+    primary_model: str = "",
+) -> str:
+    status = getattr(exc, "code", None) if exc is not None else None
+    detail_parts = []
+    if exc is not None:
+        raw_status = str(getattr(exc, "status", "") or "").strip()
+        raw_msg = str(getattr(exc, "message", "") or "").strip()
+        if raw_status or raw_msg:
+            detail_parts.append(
+                _redact_secret(
+                    f"{raw_status}: {raw_msg}" if raw_status and raw_msg else (raw_status or raw_msg),
+                    api_key,
+                )
+            )
+    detail_suffix = f" — {detail_parts[0]}" if detail_parts else ""
+    both_note = (
+        f" Both primary model '{primary_model}' and fallback model '{model}' failed."
+        if fallback_attempted and primary_model and primary_model != model
+        else ""
+    )
+
+    if kind == "auth":
+        return "Gemini rejected the API key or its permissions. Check GEMINI_API_KEY."
+    if kind == "bad_request":
+        msg = _redact_secret(str(getattr(exc, "message", "") or ""), api_key) if exc else ""
+        colon = f": {msg}" if msg else ""
+        return f"Gemini rejected the request (HTTP 400){colon}"
+    if kind == "model_not_found":
+        google_err = f" Google error: {detail_parts[0]}" if detail_parts else ""
+        return (
+            f"Gemini could not access model '{model}'. Check GEMINI_MODEL "
+            f"and confirm this model is available to your API key.{both_note}{google_err}"
+        )
+    if kind == "rate_limit":
+        return (
+            "Gemini quota or rate limit reached. Check your Google AI Studio "
+            f"usage and quota, then try again.{both_note}"
+        )
+    if kind == "timeout":
+        return (
+            f"Gemini timed out while processing this request (DEADLINE_EXCEEDED / timeout) "
+            f"after {attempts_made} attempt(s). Try a shorter question or check the selected model."
+            f"{both_note}{detail_suffix}"
+        )
+    if kind == "unavailable":
+        code_label = f"HTTP {status}" if status else "UNAVAILABLE"
+        return (
+            f"Gemini is temporarily unavailable ({code_label}) after {attempts_made} attempt(s)"
+            f"{both_note}{detail_suffix}. Please try again shortly."
+        )
+    return (
+        f"Gemini API request failed (HTTP {status}). Check the model "
+        f"configuration and try again.{both_note}"
+    )
 
 
 class ResearchError(Exception):
@@ -390,23 +565,40 @@ async def _generate_with_gemini(
     json_mode: bool = False,
     max_tokens: int = 900,
     retry_on_max_tokens: bool = False,
+    deadline: float | None = None,
+    timeout_seconds: float | None = None,
 ) -> str:
-    config = get_config()
-    api_key = config.gemini_api_key
+    cfg = get_config()
+    api_key = cfg.gemini_api_key
     if not api_key:
         raise ResearchError(
             "GEMINI_API_KEY is missing. Set it in your local .env file or the "
             "Streamlit app's Secrets settings."
         )
-    model = config.gemini_model.strip()
-    while model.startswith("GEMINI_MODEL="):
-        model = model.split("=", 1)[1].strip()
-    if model.startswith("models/"):
-        model = model.removeprefix("models/")
-    if not model:
+    primary_model = _normalize_model_id(cfg.gemini_model, "GEMINI_MODEL")
+    if not primary_model:
         raise ResearchError(
             "Set GEMINI_MODEL to a model ID such as 'gemini-3.8-flash'."
         )
+    fallback_model = _normalize_model_id(
+        getattr(cfg, "gemini_fallback_model", ""), "GEMINI_FALLBACK_MODEL"
+    )
+    models_to_try = [primary_model]
+    if fallback_model and fallback_model != primary_model:
+        models_to_try.append(fallback_model)
+
+    configured_timeout = float(
+        timeout_seconds
+        if timeout_seconds is not None
+        else getattr(cfg, "gemini_request_timeout_seconds", DEFAULT_GEMINI_TIMEOUT_SECONDS)
+    )
+    configured_timeout = min(max(configured_timeout, 5.0), 60.0)
+    max_retries = min(
+        max(int(getattr(cfg, "gemini_max_retries", MAX_GEMINI_RETRIES_PER_MODEL)), 0),
+        MAX_GEMINI_RETRIES_PER_MODEL,
+    )
+    effective_deadline = deadline if deadline is not None else _active_deadline.get()
+
     try:
         genai, types, api_error = _load_gemini_sdk()
     except ImportError as exc:
@@ -414,157 +606,260 @@ async def _generate_with_gemini(
             "The Google Gen AI SDK is missing. Install project dependencies with "
             "'python -m pip install -r requirements.txt'."
         ) from exc
-    config = types.GenerateContentConfig(
+
+    base_config = types.GenerateContentConfig(
         system_instruction=messages[0]["content"],
         max_output_tokens=max_tokens,
         response_mime_type="application/json" if json_mode else None,
     )
-    try:
-        client = genai.Client(
-            api_key=api_key,
-            http_options=types.HttpOptions(timeout=60_000),
-        )
-        fallback_model = ""
-        try:
-            configured_fallback = get_config().gemini_fallback_model.strip()
-            if configured_fallback:
-                configured_fallback = configured_fallback.removeprefix("models/")
-                if configured_fallback != model:
-                    fallback_model = configured_fallback
-        except Exception:
-            fallback_model = ""
+    expanded_config = types.GenerateContentConfig(
+        system_instruction=messages[0]["content"],
+        max_output_tokens=max_tokens * 2,
+        response_mime_type="application/json" if json_mode else None,
+    )
 
-        async with client.aio as async_client:
-            active_model = model
-            for attempt in range(2):
-                try:
-                    response = await async_client.models.generate_content(
-                        model=active_model,
-                        contents=messages[-1]["content"],
-                        config=(
-                            types.GenerateContentConfig(
-                                system_instruction=messages[0]["content"],
-                                max_output_tokens=max_tokens * 2,
-                                response_mime_type=(
-                                    "application/json" if json_mode else None
-                                ),
-                            )
-                            if attempt and retry_on_max_tokens
-                            else config
-                        ),
+    last_kind = "other"
+    last_exc: Exception | None = None
+    last_model = primary_model
+    total_attempts = 0
+    fallback_attempted = False
+
+    for model_index, active_model in enumerate(models_to_try):
+        if model_index > 0:
+            fallback_attempted = True
+        last_model = active_model
+        max_tokens_retried = False
+
+        for retry_idx in range(max_retries + 1):
+            remaining = _remaining_seconds(effective_deadline)
+            if remaining is not None and remaining <= 0.5:
+                raise ResearchError(
+                    _format_gemini_error(
+                        "timeout",
+                        last_model,
+                        last_exc,
+                        api_key,
+                        fallback_attempted=fallback_attempted,
+                        attempts_made=total_attempts,
+                        primary_model=primary_model,
                     )
-                except api_error as exc:
-                    if attempt == 0 and exc.code in {500, 502, 503}:
-                        await asyncio.sleep(1)
-                        continue
-                    if (
-                        attempt == 0
-                        and fallback_model
-                        and exc.code == 404
-                        and active_model != fallback_model
-                    ):
-                        active_model = fallback_model
-                        continue
-                    raise
-                candidates = getattr(response, "candidates", None)
-                finish_reason = (
-                    getattr(candidates[0], "finish_reason", None)
-                    if isinstance(candidates, list) and candidates
-                    else None
                 )
-                if str(getattr(finish_reason, "name", finish_reason)).upper().endswith(
-                    "MAX_TOKENS"
-                ):
-                    if attempt == 0 and retry_on_max_tokens:
-                        continue
-                    if retry_on_max_tokens:
-                        raise ResearchError(
-                            "Gemini stopped at its output limit after retrying with a "
-                            "larger planning budget. Please try a shorter question."
+
+            per_call_timeout = configured_timeout
+            if remaining is not None:
+                per_call_timeout = max(1.0, min(per_call_timeout, remaining))
+            timeout_ms = int(per_call_timeout * 1000)
+            req_config = expanded_config if max_tokens_retried else base_config
+
+            total_attempts += 1
+            try:
+                client = genai.Client(
+                    api_key=api_key,
+                    http_options=types.HttpOptions(timeout=timeout_ms),
+                )
+                async with client.aio as async_client:
+                    response = await asyncio.wait_for(
+                        async_client.models.generate_content(
+                            model=active_model,
+                            contents=messages[-1]["content"],
+                            config=req_config,
+                        ),
+                        timeout=per_call_timeout + 1.0,
+                    )
+            except api_error as exc:
+                last_exc = exc
+                kind, retryable, allow_fallback = _classify_gemini_api_error(exc)
+                last_kind = kind
+
+                if not retryable and not allow_fallback:
+                    raise ResearchError(
+                        _format_gemini_error(
+                            kind,
+                            active_model,
+                            exc,
+                            api_key,
+                            fallback_attempted=fallback_attempted,
+                            attempts_made=total_attempts,
+                            primary_model=primary_model,
                         )
+                    ) from exc
+
+                if retryable and retry_idx < max_retries:
+                    delay = _compute_backoff(retry_idx, _parse_retry_after(exc))
+                    remaining_after = _remaining_seconds(effective_deadline)
+                    if remaining_after is not None and delay >= remaining_after - 0.5:
+                        # Not enough overall budget left for another retry on this model
+                        break
+                    logger.warning(
+                        "Gemini transient error (%s) on model '%s' (attempt %d/%d); retrying in %.2fs.",
+                        kind,
+                        active_model,
+                        retry_idx + 1,
+                        max_retries + 1,
+                        delay,
+                    )
+                    await asyncio.sleep(delay)
+                    continue
+
+                if allow_fallback and model_index + 1 < len(models_to_try):
+                    logger.warning(
+                        "Gemini model '%s' failed with %s; falling back to '%s'.",
+                        active_model,
+                        kind,
+                        models_to_try[model_index + 1],
+                    )
+                    break
+
+                raise ResearchError(
+                    _format_gemini_error(
+                        kind,
+                        active_model,
+                        exc,
+                        api_key,
+                        fallback_attempted=fallback_attempted,
+                        attempts_made=total_attempts,
+                        primary_model=primary_model,
+                    )
+                ) from exc
+            except (httpx.TimeoutException, asyncio.TimeoutError) as exc:
+                last_exc = exc
+                last_kind = "timeout"
+                if retry_idx < max_retries:
+                    delay = _compute_backoff(retry_idx)
+                    remaining_after = _remaining_seconds(effective_deadline)
+                    if remaining_after is not None and delay >= remaining_after - 0.5:
+                        break
+                    logger.warning(
+                        "Gemini request timed out on model '%s' (attempt %d/%d); retrying in %.2fs.",
+                        active_model,
+                        retry_idx + 1,
+                        max_retries + 1,
+                        delay,
+                    )
+                    await asyncio.sleep(delay)
+                    continue
+                if model_index + 1 < len(models_to_try):
+                    logger.warning(
+                        "Gemini model '%s' timed out; falling back to '%s'.",
+                        active_model,
+                        models_to_try[model_index + 1],
+                    )
+                    break
+                raise ResearchError(
+                    _format_gemini_error(
+                        "timeout",
+                        active_model,
+                        None,
+                        api_key,
+                        fallback_attempted=fallback_attempted,
+                        attempts_made=total_attempts,
+                        primary_model=primary_model,
+                    )
+                ) from exc
+            except httpx.RequestError as exc:
+                raise ResearchError(f"Could not reach the Gemini API: {exc}.") from exc
+            except OSError as exc:
+                raise ResearchError(f"Could not reach the Gemini API: {exc}.") from exc
+
+            # Check MAX_TOKENS truncation
+            candidates = getattr(response, "candidates", None)
+            finish_reason = (
+                getattr(candidates[0], "finish_reason", None)
+                if isinstance(candidates, list) and candidates
+                else None
+            )
+            if str(getattr(finish_reason, "name", finish_reason)).upper().endswith(
+                "MAX_TOKENS"
+            ):
+                if retry_on_max_tokens and not max_tokens_retried:
+                    max_tokens_retried = True
+                    remaining_after = _remaining_seconds(effective_deadline)
+                    if remaining_after is None or remaining_after > 1.5:
+                        try:
+                            client = genai.Client(
+                                api_key=api_key,
+                                http_options=types.HttpOptions(timeout=timeout_ms),
+                            )
+                            async with client.aio as async_client:
+                                response = await asyncio.wait_for(
+                                    async_client.models.generate_content(
+                                        model=active_model,
+                                        contents=messages[-1]["content"],
+                                        config=expanded_config,
+                                    ),
+                                    timeout=per_call_timeout + 1.0,
+                                )
+                        except (api_error, httpx.TimeoutException, asyncio.TimeoutError) as exc:
+                            last_exc = exc
+                            kind = "timeout" if isinstance(exc, (httpx.TimeoutException, asyncio.TimeoutError)) else _classify_gemini_api_error(exc)[0]
+                            raise ResearchError(
+                                _format_gemini_error(
+                                    kind,
+                                    active_model,
+                                    exc if isinstance(exc, api_error) else None,
+                                    api_key,
+                                    fallback_attempted=fallback_attempted,
+                                    attempts_made=total_attempts + 1,
+                                    primary_model=primary_model,
+                                )
+                            ) from exc
+                        candidates = getattr(response, "candidates", None)
+                        finish_reason = (
+                            getattr(candidates[0], "finish_reason", None)
+                            if isinstance(candidates, list) and candidates
+                            else None
+                        )
+                        if not str(getattr(finish_reason, "name", finish_reason)).upper().endswith(
+                            "MAX_TOKENS"
+                        ):
+                            pass
+                        else:
+                            raise ResearchError(
+                                "Gemini stopped at its output limit after retrying with a "
+                                "larger planning budget. Please try a shorter question."
+                            )
+                    else:
+                        raise ResearchError(
+                            "Gemini stopped at its output limit and the overall deadline "
+                            "expired before retrying."
+                        )
+                else:
                     raise ResearchError(
                         "Gemini stopped at its output limit. The response may be "
                         "incomplete; reduce research depth or retry with a narrower question."
                     )
-                break
-        content = response.text
-        if not isinstance(content, str) or not content.strip():
-            raise ResearchError(
-                "Gemini returned no text. It may have blocked the request; "
-                "rephrase the question and try again."
-            )
-        return content.strip()
-    except api_error as exc:
-        status = exc.code
-        detail = f"{exc.status or ''} {exc.message or ''}".lower()
-        if status == 429 or "resource_exhausted" in detail or "quota" in detail:
-            raise ResearchError(
-                "Gemini quota or rate limit reached. Check your Google AI Studio "
-                "usage and quota, then try again."
-            ) from exc
-        if status in {401, 403}:
-            raise ResearchError(
-                "Gemini rejected the API key or its permissions. Check GEMINI_API_KEY."
-            ) from exc
-        if status == 400:
-            message = " ".join(str(exc.message or "").split())
-            if api_key:
-                message = message.replace(api_key, "[redacted]")
-            detail = f": {message[:500]}" if message else ""
-            raise ResearchError(
-                f"Gemini rejected the request (HTTP 400){detail}"
-            ) from exc
-        if status == 404 or (
-            "model" in detail
-            and any(
-                term in detail
-                for term in ("not found", "unavailable", "not supported")
-            )
-        ):
-            message = " ".join(
-                f"{exc.status or ''}: {exc.message or ''}".split()
-            )
-            if api_key:
-                message = message.replace(api_key, "[redacted]")
-            detail = f" Google error: {message[:400]}" if message else ""
-            raise ResearchError(
-                f"Gemini could not access model '{model}'. Check GEMINI_MODEL "
-                "and confirm this model is available to your API key."
-                f"{detail}"
-            ) from exc
-        if status in {500, 502, 503, 504}:
-            message = " ".join(
-                f"{exc.status or ''}: {exc.message or ''}".split()
-            )
-            if api_key:
-                message = message.replace(api_key, "[redacted]")
-            detail = f" — {message[:400]}" if message else ""
-            if status == 504:
+
+            try:
+                content = response.text
+            except (AttributeError, TypeError, ValueError) as exc:
                 raise ResearchError(
-                    "Gemini timed out while processing this request. It was not "
-                    "retried because the provider had already exceeded its deadline. "
-                    "Try a shorter question or check the selected model."
-                    f"{detail}"
+                    "Gemini returned no usable text. It may have blocked the request; "
+                    "rephrase the question and try again."
                 ) from exc
-            raise ResearchError(
-                f"Gemini is temporarily unavailable (HTTP {status}) after one retry"
-                f"{detail}. Please try again later."
-            ) from exc
-        raise ResearchError(
-            f"Gemini API request failed (HTTP {status}). Check the model "
-            "configuration and try again."
-        ) from exc
-    except httpx.TimeoutException as exc:
-        raise ResearchError("The Gemini request timed out. Please try again.") from exc
-    except httpx.RequestError as exc:
-        raise ResearchError(f"Could not reach the Gemini API: {exc}.") from exc
-    except (AttributeError, TypeError, ValueError) as exc:
-        raise ResearchError(
-            "Gemini returned no usable text. It may have blocked the request; "
-            "rephrase the question and try again."
-        ) from exc
-    except OSError as exc:
-        raise ResearchError(f"Could not reach the Gemini API: {exc}.") from exc
+            if not isinstance(content, str) or not content.strip():
+                raise ResearchError(
+                    "Gemini returned no text. It may have blocked the request; "
+                    "rephrase the question and try again."
+                )
+            logger.info(
+                "Gemini request succeeded using model '%s' (attempt %d, fallback=%s).",
+                active_model,
+                total_attempts,
+                fallback_attempted,
+            )
+            return content.strip()
+
+    raise ResearchError(
+        _format_gemini_error(
+            last_kind,
+            last_model,
+            last_exc,
+            api_key,
+            fallback_attempted=fallback_attempted,
+            attempts_made=total_attempts,
+            primary_model=primary_model,
+        )
+    )
 
 
 def _load_gemini_sdk():

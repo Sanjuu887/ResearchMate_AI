@@ -48,6 +48,7 @@ from researchmate import (
     build_evidence_sources,
     normalize_url,
     quick_greeting_response,
+    use_deadline,
     validate_question,
 )
 import server
@@ -336,6 +337,7 @@ async def _synthesize_mode_report(
             {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
         ],
         max_tokens=limits["max_output_tokens"],
+        timeout_seconds=20.0 if mode == "quick" else None,
     )
 
 
@@ -396,7 +398,7 @@ async def stream_research(
         yield emit("complete", report=report.model_dump())
         return
 
-    with use_config(cfg):
+    with use_config(cfg), use_deadline(deadline):
         # Stage 1: Understanding & Planning
         t0 = time.perf_counter()
         yield emit(
@@ -496,8 +498,10 @@ async def stream_research(
         max_rounds_total = 1 + max_additional_rounds
 
         for round_idx in range(1, max_rounds_total + 1):
-            if round_idx > 1 and time.perf_counter() >= deadline:
-                notes.append("Additional research round skipped because the configured execution time budget was reached.")
+            # Reserve time for final synthesis before starting extra research rounds
+            reserve_for_synthesis = max(20.0, float(cfg.gemini_request_timeout_seconds))
+            if round_idx > 1 and (deadline - time.perf_counter()) < reserve_for_synthesis:
+                notes.append("Additional research round skipped to reserve time for final synthesis.")
                 break
 
             rounds_executed = round_idx
@@ -843,15 +847,31 @@ async def stream_research(
             label="Generating final report",
             detail=f"Synthesizing {MODE_LABELS[mode]} output from {len(source_models)} source(s).",
         )
-        answer_md = await _synthesize_mode_report(
-            question,
-            mode,
-            sources_dicts,
-            plan,
-            evaluation,
-            clusters_raw,
-            conversation_history,
-        )
+        try:
+            answer_md = await _synthesize_mode_report(
+                question,
+                mode,
+                sources_dicts,
+                plan,
+                evaluation,
+                clusters_raw,
+                conversation_history,
+            )
+        except ResearchError as exc:
+            # Emit structured error preserving collected sources before failing cleanly
+            partial_note = (
+                f" ({len(source_models)} source(s) were already retrieved before synthesis failed.)"
+                if source_models
+                else ""
+            )
+            yield emit(
+                "error",
+                stage="synthesize",
+                message=f"{exc}{partial_note}",
+                partial_sources=[s.model_dump() for s in source_models],
+                partial_plan=plan_model.model_dump(),
+            )
+            return
         stages.append(
             ExecutionStageLog(
                 stage="synthesize",
@@ -928,6 +948,8 @@ async def run_research_report(
     """Execute the streaming engine and return the final ResearchReport."""
     final_report: ResearchReport | None = None
     async for event in stream_research(question, mode, conversation_history, config):
+        if event.get("type") == "error":
+            raise ResearchError(str(event.get("message") or "Research failed."))
         if event.get("type") == "complete":
             final_report = ResearchReport.model_validate(event["report"])
     if final_report is None:
