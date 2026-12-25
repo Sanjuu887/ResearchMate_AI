@@ -10,7 +10,7 @@ if str(PROJECT_ROOT) not in sys.path:
 from google import genai
 from google.genai.errors import APIError
 
-from config import get_config
+from backend.config import get_config
 
 
 def list_compatible_models(api_key: str) -> list[str]:

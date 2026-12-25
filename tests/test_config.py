@@ -2,7 +2,7 @@ import os
 import unittest
 from unittest.mock import patch
 
-import config
+from backend import config
 
 
 class ConfigurationTests(unittest.TestCase):

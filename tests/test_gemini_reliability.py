@@ -11,8 +11,8 @@ from unittest.mock import AsyncMock, Mock, patch
 from fastapi.testclient import TestClient
 
 from backend.api.main import app
-from config import AppConfig
-import researchmate
+from backend.config import AppConfig
+from backend.research import researchmate
 
 
 class FakeAPIError(Exception):

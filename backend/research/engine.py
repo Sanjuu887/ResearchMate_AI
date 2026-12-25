@@ -18,7 +18,7 @@ from collections.abc import AsyncGenerator
 from datetime import datetime, timezone
 from typing import Any
 
-from config import AppConfig, get_config, use_config
+from backend.config import AppConfig, get_config, use_config
 from backend.research.cache import search_cache
 from backend.research.intelligence import (
     deduplicate_with_stats,
@@ -38,8 +38,8 @@ from backend.schemas import (
     SourceItem,
     TopicCluster,
 )
-import researchmate
-from researchmate import (
+from backend.research import researchmate
+from backend.research.researchmate import (
     ResearchError,
     _bound_conversation_history,
     _bound_sources,
@@ -51,7 +51,7 @@ from researchmate import (
     use_deadline,
     validate_question,
 )
-import server
+from backend.mcp import server
 
 # Hard safety budgets per mode
 MODE_CONFIG: dict[ResearchMode, dict[str, Any]] = {

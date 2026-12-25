@@ -8,8 +8,8 @@ from collections.abc import Callable
 from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
 
-from config import AppConfig, use_config
-from researchmate import build_evidence_sources, deduplicate_results, link_citations
+from backend.config import AppConfig, use_config
+from backend.research.researchmate import build_evidence_sources, deduplicate_results, link_citations
 
 DEPTH_SOURCE_LIMITS = {"Quick Answer": 3, "Standard Research": 5, "Deep Research": 8}
 DEPTH_VALUES = {
@@ -53,7 +53,7 @@ def call_tool(tool_name: str, params: dict, url: str) -> dict:
 async def call_local_tool_async(
     tool_name: str, params: dict, config: AppConfig
 ) -> dict:
-    import server
+    from backend.mcp import server
 
     tools = {
         "plan_research": server.plan_research,

@@ -3,7 +3,7 @@ ResearchMate AI — FastMCP Server
 =====================================
 Research planning, search, extraction, clustering, and answer-generation tools.
 
-Run with:  python server.py
+Run with:  python backend/mcp/server.py
 """
 
 import re
@@ -16,11 +16,18 @@ from datetime import datetime, timezone
 from collections import defaultdict, Counter
 from urllib.parse import urlsplit
 
+from pathlib import Path
+import sys
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
 import httpx
 from bs4 import BeautifulSoup
 from fastmcp import FastMCP
-from config import get_config
-from researchmate import ResearchError, plan_question, synthesize_answer
+from backend.config import get_config
+from backend.research.researchmate import ResearchError, plan_question, synthesize_answer
 
 # ── Init ──────────────────────────────────────────────────────────────────────
 mcp = FastMCP(

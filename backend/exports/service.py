@@ -5,8 +5,8 @@ from __future__ import annotations
 import json
 
 from backend.schemas import ResearchReport
-from report_exports import make_report_pdf
-from researchmate import link_citations
+from backend.exports.pdf import make_report_pdf
+from backend.research.researchmate import link_citations
 
 
 def export_markdown(report: ResearchReport) -> str:

@@ -15,7 +15,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import httpx
 
-from config import get_config
+from backend.config import get_config
 
 logger = logging.getLogger(__name__)
 

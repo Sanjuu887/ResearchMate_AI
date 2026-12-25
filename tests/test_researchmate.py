@@ -6,9 +6,9 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
 
-from config import AppConfig
-import researchmate
-import server
+from backend.config import AppConfig
+from backend.research import researchmate
+from backend.mcp import server
 
 
 def _mock_gemini_client(text=None):
@@ -632,7 +632,7 @@ class PageExtractionTests(unittest.IsolatedAsyncioTestCase):
             "get_config",
             return_value=AppConfig(tavily_api_key="test-only-key"),
         ), patch(
-            "server.httpx.AsyncClient", return_value=fake_client
+            "backend.mcp.server.httpx.AsyncClient", return_value=fake_client
         ):
             result = await server.search_web("current climate figures")
         request = fake_client.post.await_args
@@ -658,7 +658,7 @@ class PageExtractionTests(unittest.IsolatedAsyncioTestCase):
             server,
             "get_config",
             return_value=AppConfig(tavily_api_key="test-only-key"),
-        ), patch("server.httpx.AsyncClient", return_value=fake_client):
+        ), patch("backend.mcp.server.httpx.AsyncClient", return_value=fake_client):
             result = await server.search_web("current climate figures")
 
         self.assertIn("Tavily rejected the configured API key", result["error"])
@@ -677,7 +677,7 @@ class PageExtractionTests(unittest.IsolatedAsyncioTestCase):
             "get_config",
             return_value=AppConfig(tavily_api_key="test-only-key"),
         ), patch(
-            "server.httpx.AsyncClient", return_value=fake_client
+            "backend.mcp.server.httpx.AsyncClient", return_value=fake_client
         ):
             result = await server.search_web("current climate figures")
         self.assertIn("malformed", result["error"])

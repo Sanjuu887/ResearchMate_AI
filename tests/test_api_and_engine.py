@@ -18,7 +18,7 @@ from backend.research.intelligence import (
     parse_report_sections,
 )
 from backend.schemas import ResearchReport, SourceItem
-from config import AppConfig
+from backend.config import AppConfig
 
 
 class SourceIntelligenceTests(unittest.TestCase):

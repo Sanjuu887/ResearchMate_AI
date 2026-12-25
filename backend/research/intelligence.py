@@ -12,7 +12,7 @@ from backend.schemas import (
     SourceItem,
     SubQuestionCoverage,
 )
-from researchmate import _meaningful_terms, normalize_url
+from backend.research.researchmate import _meaningful_terms, normalize_url
 
 _NEGATION_WORDS = {"not", "no", "never", "unlikely", "fail", "fails", "failed", "cannot", "decline", "declined", "decrease", "decreased", "lower", "worse", "risk", "harm"}
 _AFFIRM_WORDS = {"yes", "confirmed", "proven", "increase", "increased", "growth", "grew", "higher", "better", "benefit", "benefits", "improve", "improved", "effective", "safe"}

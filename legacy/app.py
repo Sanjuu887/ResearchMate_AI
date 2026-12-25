@@ -1,14 +1,20 @@
 """ResearchMate AI Streamlit interface."""
 
 from datetime import datetime, timezone
+from pathlib import Path
+import sys
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
 import streamlit as st
 from streamlit.errors import StreamlitSecretNotFoundError
 
-from config import AppConfig, load_config
-from researchmate import link_citations, quick_greeting_response
-from report_exports import make_report_pdf
-from research_workflow import (
+from backend.config import AppConfig, load_config
+from backend.research.researchmate import link_citations, quick_greeting_response
+from backend.exports.pdf import make_report_pdf
+from backend.research.workflow import (
     citation_number as _citation_number,
     make_json,
     make_markdown,

@@ -1,6 +1,6 @@
 import unittest
 
-from report_exports import make_report_pdf
+from backend.exports.pdf import make_report_pdf
 
 
 class ReportPdfTests(unittest.TestCase):

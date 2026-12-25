@@ -4,10 +4,10 @@ from unittest.mock import AsyncMock, patch
 
 from fastmcp import Client
 
-from config import AppConfig, get_config
-import research_workflow
-import server
-from report_exports import make_report_pdf
+from backend.config import AppConfig, get_config
+from backend.research import workflow as research_workflow
+from backend.mcp import server
+from backend.exports.pdf import make_report_pdf
 
 
 def feature_case(inputs: dict, expected_output: dict):
@@ -607,7 +607,7 @@ class AdditionalMCPFeatureTests(unittest.IsolatedAsyncioTestCase):
             def stream(self, _method, _url):
                 return Stream()
 
-        with patch("server.httpx.AsyncClient", return_value=Client()):
+        with patch("backend.mcp.server.httpx.AsyncClient", return_value=Client()):
             result = await server.fetch_and_chunk(
                 ["https://research.example/solar"],
                 chunk_size=100,

@@ -31,8 +31,8 @@ from backend.schemas import (
     ResearchRequest,
 )
 from backend.services.store import report_store
-from config import load_config
-from researchmate import ResearchError
+from backend.config import load_config
+from backend.research.researchmate import ResearchError
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 FRONTEND_DIST = PROJECT_ROOT / "frontend" / "dist"
